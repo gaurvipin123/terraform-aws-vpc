@@ -1,0 +1,44 @@
+name: Terraform AWS VPC
+on:
+  pull_request:
+    paths: ["environments/dev/**", "modules/vpc/**", ".github/workflows/terraform.yml"]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Plan or apply (apply changes AWS infrastructure)"
+        required: true
+        type: choice
+        options: [plan, apply]
+        default: plan
+permissions:
+  contents: read
+concurrency:
+  group: terraform-vpc-dev
+  cancel-in-progress: false
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    # Secrets are unavailable on forked PRs. Run PR plans only for same-repo PRs.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    defaults:
+      run:
+        working-directory: environments/dev
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.14.6"
+      - run: terraform fmt -recursive ../../modules/vpc .
+      - run: terraform fmt -check -recursive ../../modules/vpc .
+      - run: terraform init -input=false
+      - run: terraform validate -no-color
+      - run: terraform plan -input=false -no-color -out=tfplan
+      - name: Apply only when manually selected
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'apply' && github.ref == 'refs/heads/main'
+        run: terraform apply -input=false -auto-approve tfplan
